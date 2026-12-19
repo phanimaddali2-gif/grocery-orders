@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Grocery Orders</title>
+<meta name="claude:search" content="Grocery ordering web app with login for admin and customers. Customers pick items from a master grocery list, place orders, track status and see order history. Admin manages the master list and updates order status. Order details can be emailed.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#faf8f3;--card:#fff;--tx:#1f2a1f;--mu:#6b756b;--ac:#2f7d3b;--ac2:#e6f2e7;--bd:#e2dfd5;--dg:#b3392f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161a16;--card:#202620;--tx:#eef2ee;--mu:#9aa59a;--ac:#5fbf6e;--ac2:#243a28;--bd:#333c33;--dg:#e57a70}}
+:root[data-theme="dark"]{--bg:#161a16;--card:#202620;--tx:#eef2ee;--mu:#9aa59a;--ac:#5fbf6e;--ac2:#243a28;--bd:#333c33;--dg:#e57a70}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto;padding:14px}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:16px 0 8px}
+.bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px}
+input,select,textarea{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit;margin:4px 0}
+button,.btn{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}
+button.g,.btn.g{background:var(--ac2);color:var(--ac)}button.d{background:transparent;color:var(--dg);padding:6px}
+.tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}.tabs button{background:var(--card);color:var(--tx);border:1px solid var(--bd)}.tabs button.on{background:var(--ac);color:#fff}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)}.row:last-child{border:0}
+.mu{color:var(--mu);font-size:13px}.q{display:flex;align-items:center;gap:8px}.q button{width:32px;padding:6px 0}.q b{min-width:22px;text-align:center}
+.pill{padding:2px 10px;border-radius:99px;background:var(--ac2);color:var(--ac);font-size:12px}
+.steps{display:flex;gap:4px;margin:8px 0}.steps i{flex:1;height:6px;border-radius:3px;background:var(--bd)}.steps i.on{background:var(--ac)}
+.err{color:var(--dg);font-size:13px}.note{font-size:12px;color:var(--mu)}
+</style></head><body><main id="app"></main>
+<script>
+const ST=["Placed","Packed","Out for delivery","Delivered"];
+let db=null,me=null,tab="",cart={},data={items:[],orders:[]},err="",mode="in",subs=[];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const LS={get(k){try{return JSON.parse(localStorage.getItem(k)||"null")}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+// storage layer: shared db when available, else this browser only
+const store={
+ async all(c){if(db){const s=await db.collection(c).get();return s.docs.map(d=>({id:d.id,...d.data()}))}return LS.get("g_"+c)||[]},
+ async put(c,id,o){if(db){await db.doc(c+"/"+id).set(o)}else{const a=LS.get("g_"+c)||[];const i=a.findIndex(x=>x.id===id);const r={id,...o};i<0?a.push(r):a[i]=r;LS.set("g_"+c,a)}},
+ async del(c,id){if(db){await db.doc(c+"/"+id).delete()}else LS.set("g_"+c,(LS.get("g_"+c)||[]).filter(x=>x.id!==id))}
+};
+async function sha(t){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("grocery:"+t));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){return t}}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+async function refresh(){data.items=(await store.all("items")).sort((a,b)=>(a.cat||"").localeCompare(b.cat||"")||a.name.localeCompare(b.name));data.orders=(await store.all("orders")).sort((a,b)=>b.ts-a.ts);render()}
+async function boot(){
+ try{const c=window.claude&&await Promise.race([claude.use("db"),new Promise(r=>setTimeout(()=>r(null),8000))]);db=c||null}catch(e){db=null}
+ const s=LS.get("g_session");if(s){me=s;tab=me.role==="admin"?"orders":"list"}
+ render();if(me)refresh();
+}
+function render(){
+ const a=$("#app");
+ if(!me){a.innerHTML=`<div class="bar"><h1>🛒 Grocery Orders</h1></div><div class="card"><div class="tabs"><button class="${mode==="in"?"on":""}" onclick="mode='in';err='';render()">Login</button><button class="${mode==="up"?"on":""}" onclick="mode='up';err='';render()">New customer</button></div>
+ ${mode==="up"?`<input id="nm" placeholder="Full name"><input id="ph" placeholder="Phone / address (for delivery)"><input id="em" type="email" placeholder="Email (for order details)">`:""}
+ <input id="un" placeholder="Username" autocapitalize="none"><input id="pw" type="password" placeholder="Password">
+ <div class="err">${esc(err)}</div><button onclick="${mode==="in"?"login()":"signup()"}">${mode==="in"?"Login":"Create account"}</button>
+ <p class="note">Admin first login: username <b>admin</b>, password <b>admin123</b>. Change it from the Account tab.</p>
+ ${db?"":'<p class="note">Shared database not available here: data is saved on this device only.</p>'}</div>`;return}
+ const adm=me.role==="admin";
+ const tabs=adm?[["orders","Orders"],["master","Master list"],["acct","Account"]]:[["list","Master list"],["my","My orders"],["acct","Account"]];
+ let h=`<div class="bar"><h1>🛒 Hello, ${esc(me.name)}</h1><button class="g" onclick="logout()">Logout</button></div><div class="tabs">${tabs.map(t=>`<button class="${tab===t[0]?"on":""}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join("")}</div>`;
+ if(tab==="list")h+=listView();else if(tab==="my")h+=ordersView(data.orders.filter(o=>o.uid===me.id),false);
+ else if(tab==="orders")h+=ordersView(data.orders,true);else if(tab==="master")h+=masterView();else h+=acctView();
+ a.innerHTML=h;
+}
+function listView(){
+ const n=Object.values(cart).filter(x=>x>0).length;let last="";
+ let h=`<div class="card">`+(data.items.length?"":`<p class="mu">No items yet. Ask the admin to add items to the master list.</p>`);
+ data.items.forEach(i=>{if((i.cat||"")!==last){last=i.cat||"";h+=`<h2>${esc(last||"Other")}</h2>`}
+  h+=`<div class="row"><div>${esc(i.name)} <span class="mu">${esc(i.unit||"")}</span></div><div class="q"><button class="g" onclick="qty('${i.id}',-${step(i)})">−</button><b>${cart[i.id]||0}</b><button onclick="qty('${i.id}',${step(i)})">+</button></div></div>`});
+ return h+`</div><div class="card"><textarea id="note" rows="2" placeholder="Note for this order (optional)"></textarea><button onclick="place()" ${n?"":"disabled"}>Place order (${n} items)</button></div>`}
+function step(i){return /^(kg|kgs|kilo|kilos|kilogram|kilograms)$/i.test((i.unit||'').trim())?0.5:1}
+function qty(id,d){cart[id]=Math.max(0,(cart[id]||0)+d);render()}
+async function place(){
+ const items=data.items.filter(i=>cart[i.id]).map(i=>({name:i.name,unit:i.unit||"",qty:cart[i.id]}));if(!items.length)return;
+ const note=($("#note")||{}).value||"";
+ await store.put("orders",uid(),{uid:me.id,cname:me.name,email:me.email||"",phone:me.phone||"",items,note,status:0,ts:Date.now()});
+ cart={};tab="my";await refresh()}
+function mailto(o){
+ const body=`Order from ${o.cname} (${new Date(o.ts).toLocaleString()})\nStatus: ${ST[o.status]}\n\n`+o.items.map(i=>`- ${i.name}: ${i.qty} ${i.unit}`).join("\n")+(o.note?`\n\nNote: ${o.note}`:"");
+ return"mailto:"+encodeURIComponent(o.email||"")+"?subject="+encodeURIComponent("Grocery order "+new Date(o.ts).toLocaleDateString())+"&body="+encodeURIComponent(body)}
+function ordersView(os,adm){
+ if(!os.length)return`<div class="card mu">No orders yet.</div>`;
+ return os.map(o=>`<div class="card"><div class="bar" style="margin:0"><b>${new Date(o.ts).toLocaleString()}</b><span class="pill">${ST[o.status]}</span></div>
+ ${adm?`<div class="mu">${esc(o.cname)} · ${esc(o.phone)} · ${esc(o.email)}</div>`:""}
+ <div class="steps">${ST.map((s,i)=>`<i class="${i<=o.status?"on":""}" title="${s}"></i>`).join("")}</div>
+ ${o.items.map(i=>`<div class="mu">• ${esc(i.name)} — ${i.qty} ${esc(i.unit)}</div>`).join("")}
+ ${o.note?`<div class="mu">Note: ${esc(o.note)}</div>`:""}
+ <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+ ${adm?`<select style="width:auto" onchange="setSt('${o.id}',this.value)">${ST.map((s,i)=>`<option value="${i}" ${i===o.status?"selected":""}>${s}</option>`).join("")}</select>`:`<button class="g" onclick="reorder('${o.id}')">Reorder</button>`}
+ <a class="btn g" href="${mailto(o)}" target="_blank">✉ Email details</a></div></div>`).join("")}
+async function setSt(id,v){const o=data.orders.find(x=>x.id===id);const{id:_,...r}=o;r.status=+v;await store.put("orders",id,r);await refresh()}
+function reorder(id){const o=data.orders.find(x=>x.id===id);cart={};o.items.forEach(i=>{const m=data.items.find(x=>x.name===i.name);if(m)cart[m.id]=i.qty});tab="list";render()}
+function masterView(){
+ return`<div class="card"><input id="in" placeholder="Item name"><input id="iu" placeholder="Unit (kg, packet, litre...)"><input id="ic" placeholder="Category (Vegetables, Dairy...)"><button onclick="addItem()">Add item</button></div>
+ <div class="card">${data.items.map(i=>`<div class="row"><div>${esc(i.name)} <span class="mu">${esc(i.unit||"")} · ${esc(i.cat||"")}</span></div><div><button class="g" onclick="editItem('${i.id}')">Edit</button><button class="d" onclick="delItem('${i.id}')">Delete</button></div></div>`).join("")||'<span class="mu">Empty</span>'}</div>`}
+let editId=null;
+async function addItem(){const n=$("#in").value.trim();if(!n)return;const id=editId||uid();editId=null;await store.put("items",id,{name:n,unit:$("#iu").value.trim(),cat:$("#ic").value.trim()});await refresh()}
+function editItem(id){const i=data.items.find(x=>x.id===id);editId=id;$("#in").value=i.name;$("#iu").value=i.unit||"";$("#ic").value=i.cat||"";$("#in").focus();window.scrollTo(0,0)}
+async function delItem(id){await store.del("items",id);await refresh()}
+function acctView(){return`<div class="card"><b>${esc(me.name)}</b><div class="mu">${esc(me.username)} · ${esc(me.role)}</div><input id="np" type="password" placeholder="New password"><div class="err">${esc(err)}</div><button onclick="chpw()">Change password</button></div>`}
+async function chpw(){const p=$("#np").value;if(p.length<6){err="Use at least 6 characters";render();return}const{id,...r}=me;r.pw=await sha(p);await store.put("users",me.id,r);err="Password changed";render()}
+async function login(){
+ const u=$("#un").value.trim().toLowerCase(),p=await sha($("#pw").value);if(!u)return;
+ let users=await store.all("users");let f=users.find(x=>x.username===u&&x.pw===p);
+ if(!f&&u==="admin"&&$("#pw").value==="admin123"&&!users.some(x=>x.role==="admin")){f={id:"admin",username:"admin",name:"Admin",role:"admin",pw:p};const{id,...r}=f;await store.put("users","admin",r)}
+ if(!f){err="Wrong username or password";render();return}
+ me={id:f.id,username:f.username,name:f.name,role:f.role,email:f.email,phone:f.phone,pw:f.pw};LS.set("g_session",me);err="";tab=me.role==="admin"?"orders":"list";render();refresh()}
+async function signup(){
+ const u=$("#un").value.trim().toLowerCase(),pw=$("#pw").value,nm=$("#nm").value.trim();
+ if(!u||!nm||pw.length<6){err="Fill name, username and a 6+ character password";render();return}
+ const users=await store.all("users");if(users.some(x=>x.username===u)){err="Username taken";render();return}
+ await store.put("users",uid(),{username:u,name:nm,role:"customer",pw:await sha(pw),email:$("#em").value.trim(),phone:$("#ph").value.trim()});
+ mode="in";err="Account created. Please login.";render()}
+function logout(){me=null;LS.set("g_session",null);cart={};render()}
+boot();
+</script></body></html>
